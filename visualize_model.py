@@ -7,14 +7,14 @@ from src.place_cells import PlaceCells
 from src.visualize import *
 from src.own_scores import get_place_cell_idx
 
-device = torch.device('cpu')  # change to 'cuda' if using GPU
+device = torch.device('cpu')
 torch.manual_seed(0)
 np.random.seed(0)
 
 options_dict = {'model_type': "dual_agent", 'task': 'allo-follow', 'n_steps': 1000, 'batch_size': 200, 
                 'Np': 512, 'Nh': 4096, 'weight_decay': 1e-7, 'place_cell_rf': 0.12, 'surround_scale': 2, 
                 'box_width': 2.2, 'box_height': 2.2, 'DoG': True, 'device': device, 'activation': 'relu', 
-                'sequence_length': 100, 'n_epochs': 20, 'num_envs': 10}
+                'sequence_length': 100, 'n_epochs': 20, 'num_envs': 10, 'num_seeds': 10}
 options = SimpleNamespace(**options_dict)
 num_place_cells = options.Np
 
@@ -28,8 +28,7 @@ model = RNN(options, place_cells)
 model.load_state_dict(torch.load('models/dual-agent-10-envs-allo-follow.pth', weights_only=True))
 
 # Make figures folder
-if not os.path.exists('figures'):
-    os.makedirs('figures')
+os.makedirs('figures', exist_ok=True)
 
 
 
@@ -69,7 +68,7 @@ social_place_cell_results = get_place_cell_idx(options, model, place_cells, land
 
 
 ###############
-### TABLE I ###
+### TABLE 3 ###
 ###############
 
 # We make a weight table comparing connections of (social) place cells, compared to average hidden cells (appendix)

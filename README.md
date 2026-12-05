@@ -1,6 +1,6 @@
 # Social-Place-Cells
 
-This is the code for "Emergence and Remapping of Social Place Cells in Recurrent Neural Networks", submitted to the UniReps 2026 workshop.
+This is the code for "Emergence and Remapping of Social Place Cells in Recurrent Neural Networks", accepted at the UniReps 2026 workshop in Paris.
 The project is based on PyTorch and trains recurrent neural networks (RNNs) to learn place cell-like representations for social spatial navigation. The code supports both single-agent and dual-agent scenarios and compares e.g. following/avoidance.
 
 ## Overview

@@ -29,7 +29,7 @@ class PlaceCells(object):
             # self.centers = torch.tensor(np.load('models/example_pc_centers.npy')).cuda()
         # centers can also be passed in as an argument, when using a pretrained model with fixed place cells
         else:
-            self.centers = centers
+            self.centers = centers.to(self.device)
 
     def get_activation(self, pos):
         '''

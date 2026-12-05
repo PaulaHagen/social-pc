@@ -18,7 +18,7 @@ class RNN(torch.nn.Module):
         # total input size = 5. Otherwise just 2 (x,y velocity).
         if options.model_type == "single_agent":
             self.input_size = 2 
-        elif options.task == "allo-follow" or options.task == "allo-avoid" or options.task == "allo-ignore" or options.model_type == "before_dual_agent":
+        elif options.task == "allo-follow" or options.task == "allo-avoid" or options.task == "allo-ignore" or options.model_type == "before_dual_agent" or options.task == "random-weights":
             self.input_size = 11 # 2 vel plus 3 landmarks -> 3 distance values, 6 coordinates
         elif options.task == "ego-follow":
             self.input_size = 4 # 2 vel plus 9 landmarks plus 1 distance between agent plus 1 for other agent heading

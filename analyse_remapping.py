@@ -29,8 +29,7 @@ model = RNN(options, place_cells)
 model.load_state_dict(torch.load('models/dual-agent-10-envs-allo-follow.pth', weights_only=True))
 
 # Make figures folder
-if not os.path.exists('figures'):
-    os.makedirs('figures')
+os.makedirs('figures', exist_ok=True)
 
 
 ###################################
@@ -51,7 +50,7 @@ social_first_env_results = get_place_cell_idx(
 ### REMAPPING HEATMAPS ###
 ##########################
 
-# Compare two different datasets and the environments with each other
+# First, with two different datasets
 social_place_cell_idx_set = social_place_cell_results[0]
 activity_maps_1, activity_maps_2 = generate_spc_activity_maps_2_datasets(options, model, place_cells, landmarks, social_place_cell_idx_set)
 center_dist_matrix, correlation_matrix = compute_remapping_matrices(
@@ -62,6 +61,7 @@ plot_remapping_heatmaps(
     x_axis_name='Test data 2', y_axis_name='Test data 1',
     save_path=os.path.join('figures', 'remapping_heatmaps.pdf'),
 )
+
 
 ##############################
 ### GLOBAL REMAPPING PLOTS ###

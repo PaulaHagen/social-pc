@@ -10,14 +10,14 @@ from src.linear_transformations import rotation
 
 def compute_bin_indices(pos_test, base_bins=20, bounds=None):
     """
-    Computes bin indices for 2D data (e.g. x/y coordinates) based on the data ranges, with a fixed number of bins.
+    Computes bin indices for 2D data (e.g. x/y coordinates) based on the data ranges, with a fixed number of bins. 
+    Supplying the arena bounds makes bins comparable across independently sampled datasets. 
+    If omitted, each dataset's observed range is used.
     
     Args:
         pos_test (tensor): tensor of x and y coordinates.
         base_bins (int): Base number of bins to use for the larger dimension.
         bounds (tuple or None): Optional fixed bounds as (x_min, x_max, y_min, y_max).
-            Supplying the arena bounds makes bins comparable across independently
-            sampled datasets. If omitted, each dataset's observed range is used.
     
     Returns:
         x_bin (ndarray): Bin indices for x coordinates.
@@ -58,7 +58,7 @@ def compute_bin_indices(pos_test, base_bins=20, bounds=None):
     y_bin = np.clip(y_bin, 0, num_bins_y - 1)
     return x_bin, y_bin, num_bins_x, num_bins_y
 
-def compute_activity_map(options, neuron_index, h_out, x_bin, y_bin, num_bins_x, num_bins_y, data_set_size=None):
+def compute_activity_map(options, neuron_index, h_out, x_bin, y_bin, num_bins_x, num_bins_y, data_set_size=None, shuffle=False):
     """
     Computes a 2D average activation map for a single neuron using by binning input data with respect to passed x and y bins.
 
@@ -97,6 +97,15 @@ def compute_activity_map(options, neuron_index, h_out, x_bin, y_bin, num_bins_x,
     
     # Reshape to 2D and compute means (avoid division by zero)
     activity_map.flat[counts > 0] = sums[counts > 0] / counts[counts > 0]
+
+    # If shuffle==True, shuffle bins
+    if shuffle:
+        seed=0
+        rng = np.random.default_rng(seed)
+        filled = ~np.isnan(activity_map)
+        flat = activity_map[filled] # only the valid values
+        rng.shuffle(flat)
+        activity_map[filled] = flat # reassigned to random filled bins
 
     return activity_map
 
@@ -314,14 +323,19 @@ def compute_place_cell_scores(activity_maps, sigma_min=1.0, sigma_max=3.0, softe
     return placeness, best_sigmas, center_indices
 
 
-def get_place_cell_idx(options, model, place_cells, landmarks, threshold = 0.3, social_place_cells = False):
+def get_place_cell_idx(options, model, place_cells, landmarks, threshold = 0.3, social_place_cells = False, shuffle=False):
     # Iterate over environments to find place cells in each
     place_cells_idx_set = set()
     place_cell_top_tens = set()
     cell_types_idx_dict = {}
 
+    # If separate_envs (result dictionary for place cells for each env)
+    place_cells_per_env = {}
+
     batch_size_test = 40000
     options.sequence_length = 5
+    options.num_envs = 1
+
     for env_id in range(landmarks.shape[0]):
         # choose one environment
         landmarks_env = landmarks[env_id,:,:].unsqueeze(0)
@@ -343,12 +357,15 @@ def get_place_cell_idx(options, model, place_cells, landmarks, threshold = 0.3, 
             x_bin, y_bin, num_bins_x, num_bins_y = compute_bin_indices(self_pos, base_bins=20, bounds=bounds)
         
         # compute activity maps for all neurons
-        activity_maps = [compute_activity_map(options, n, h_out, x_bin, y_bin, num_bins_x, num_bins_y, data_set_size=batch_size_test) for n in range(num_neurons)]
+        activity_maps = [compute_activity_map(options, n, h_out, x_bin, y_bin, num_bins_x, num_bins_y, data_set_size=batch_size_test, shuffle=shuffle) for n in range(num_neurons)]
         
         # Compute (social) place cell scores and detect (social) place cells
         placeness, best_sigmas, center_indices = compute_place_cell_scores(activity_maps, sigma_min=1.0, sigma_max=5.0)
         place_cells_idx = torch.where(placeness >threshold)[0].tolist()
         place_cells_idx_set.update(place_cells_idx)
+
+        # For separate_envs condition, add IDs to result dict entry for this env
+        place_cells_per_env[env_id] = place_cells_idx
 
         # Get inactive cells and save with place cell ids to compare later
         inactive_idx = find_inactive_cells(activity_maps)
@@ -359,7 +376,7 @@ def get_place_cell_idx(options, model, place_cells, landmarks, threshold = 0.3, 
             top = int(placeness.argsort(descending=True)[i].item())
             place_cell_top_tens.add(top)
 
-    return place_cells_idx_set, place_cell_top_tens, cell_types_idx_dict, placeness, best_sigmas, center_indices
+    return place_cells_idx_set, place_cell_top_tens, cell_types_idx_dict, placeness, best_sigmas, center_indices, place_cells_per_env
 
 ######################
 ### INACTIVE CELLS ###

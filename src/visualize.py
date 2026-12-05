@@ -254,7 +254,7 @@ def make_place_cell_plots(options, model, place_cells, landmarks, social_place_c
     landmarks_env = landmarks[0,:,:].unsqueeze(0)
     trajectory_generator = TrajectoryGenerator(options, place_cells, landmarks_env)
     inputs, place_outputs, self_pos, self_hd, self_ang_vel, other_pos, other_hd, other_ang_vel, distance, landmarks_batches = trajectory_generator.get_test_batch(batch_size=batch_size_test)
-
+    
     # We choose sequence_length = 5, in order to have positions as little correlated as possible. 
     # Let's check how much correlation there is left!
     # self_pos and other_pos have both shape [5, 40000, 2] -> flatten (timesteps, batch) into first axis, keep coordinates as second dimension
@@ -387,7 +387,7 @@ def make_weights_table(options, model, place_cells, landmarks, pc_threshold=0.3,
         model: Trained RNN model.
         place_cells: place cells of the output layer.
         landmarks (tensor): all landmarks coordinates from training.
-        save_folder (str or False): Folder in which to save ``table1.json``.
+        save_folder (str or False): Folder in which to save ``table3.json``.
         regular_place_cell_results (tuple or None): Cached regular place-cell classification results.
         social_place_cell_results (tuple or None): Cached social place-cell classification results.
 
@@ -401,8 +401,8 @@ def make_weights_table(options, model, place_cells, landmarks, pc_threshold=0.3,
         regular_place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks, pc_threshold, social_place_cells=False)
     if social_place_cell_results is None:
         social_place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks, pc_threshold, social_place_cells=True)
-    place_cells_idx_set, _, _, placeness, _, _ = regular_place_cell_results
-    social_place_cells_idx_set, _, _, _, _, _ = social_place_cell_results
+    place_cells_idx_set, _, _, placeness, _, _, _ = regular_place_cell_results
+    social_place_cells_idx_set, _, _, _, _, _, _ = social_place_cell_results
     social_pc_idx = list(place_cells_idx_set)
     pc_idx = list(social_place_cells_idx_set)
     all_hidden_idx = torch.arange(placeness.shape[0])
@@ -539,7 +539,7 @@ def make_weights_table(options, model, place_cells, landmarks, pc_threshold=0.3,
 
     print('Making json for table...')
     if save_folder:
-        path = save_folder + 'table1.json'
+        path = save_folder + 'table3.json'
     with open(path, 'w') as f:
         json.dump(results_dicts, f)
 
@@ -559,123 +559,136 @@ def make_cell_types_table(options, model_descr, task_types, save_folder = None):
     Returns:
         None
     '''
-    results_dicts = {}
+    results_dicts, results_dicts_one_type = {}, {}
 
     # We choose seq_len=5, so larger test set necessary
     batch_size_test = 40000
     base_bins = 20
 
+    columns = ["error", "num_band_cells", "num_grid_cells", "num_border_cells", "num_place_cells", "num_social_place_cells"]  
+
     # Iterate over models
     for m in range(len(task_types)):
-        result = {}
-        result['Description'] = model_descr[m]
-        options.task = task_types[m]
+        for s in range(options.num_seeds):
+            result = {}
+            result['Description'] = model_descr[m]
+            options.task = task_types[m]
 
-        # Re-load saved place cell centers
-        place_cell_centers = torch.load(f'models/place_cells/dual-agent-10-envs-{task_types[m]}-pc-centers.pth')
-        place_cells = PlaceCells(options, centers=place_cell_centers)
+            # Re-load saved place cell centers
+            place_cell_centers = torch.load(f'models/place_cells/dual-agent-10-envs-{task_types[m]}-seed{s}-pc-centers.pth', map_location=torch.device('cpu'))
+            place_cells = PlaceCells(options, centers=place_cell_centers)
 
-        # choose one environment
-        landmarks = torch.load(f'models/landmarks/dual-agent-10-envs-{task_types[m]}-landmarks.pth', weights_only=False)
-        landmarks_env = landmarks[1,:,:].unsqueeze(0)
-        options.num_envs = 1
+            # choose one environment
+            landmarks = torch.load(f'models/landmarks/dual-agent-10-envs-{task_types[m]}-seed{s}-landmarks.pth', map_location=torch.device('cpu'), weights_only=False)
+            landmarks_env = landmarks[1,:,:].unsqueeze(0)
+            options.num_envs = 1
 
-        # Load saved model
-        model = RNN(options, place_cells)
-        model.load_state_dict(torch.load(f'models/dual-agent-10-envs-{task_types[m]}.pth', weights_only=True))
-        print(f"Loading {m+1}. model: {task_types[m]}")
+            # Load saved model
+            model = RNN(options, place_cells)
+            model.load_state_dict(torch.load(f'models/dual-agent-10-envs-{task_types[m]}-seed{s}.pth', map_location=torch.device('cpu'), weights_only=True))
+            print(f"Loading {m+1}. model: {task_types[m]}")
+            
+            # Generate test data
+            print('Generating Data...')
+            trajectory_generator = TrajectoryGenerator(options, place_cells, landmarks_env)
+            inputs, _, self_pos, _, _, other_pos, _, _, _, _ = trajectory_generator.get_test_batch(batch_size=batch_size_test)
+
+            # Inference
+            print('Inference...')
+            with torch.no_grad():
+                pred_place_output, h_out = model.predict(inputs)
+            loss, error = model.loss(inputs, pred_place_output, self_pos)
+            num_neurons = h_out.shape[2]
+
+            # Compute bin indices -> based on own position
+            print('Calculating activity maps...')
+            x_bin_self, y_bin_self, num_bins_x_self, num_bins_y_self = compute_bin_indices(self_pos, base_bins=base_bins)
+            xs_self = self_pos[:, :, 0]
+            ys_self = self_pos[:, :, 1]
+
+            # Compute bin indices -> based on other agent's position
+            x_bin_other, y_bin_other, num_bins_x_other, num_bins_y_other = compute_bin_indices(other_pos, base_bins=base_bins)
         
-        # Generate test data
-        print('Generating Data...')
-        trajectory_generator = TrajectoryGenerator(options, place_cells, landmarks_env)
-        inputs, _, self_pos, _, _, other_pos, _, _, _, _ = trajectory_generator.get_test_batch(batch_size=batch_size_test)
+            # compute activity maps for all neurons
+            activity_maps_self = [compute_activity_map(options, n, h_out, x_bin_self, y_bin_self, num_bins_x_self, num_bins_y_self, data_set_size=batch_size_test) for n in range(num_neurons)]
+            activity_maps_other = [compute_activity_map(options, n, h_out, x_bin_other, y_bin_other, num_bins_x_other, num_bins_y_other, data_set_size=batch_size_test) for n in range(num_neurons)]
+            
+            # Classify the band cells
+            print('Band cell classification...')
+            band_patterns = generate_sinusoidal_band_patterns(k_low=-2.0, k_high=2.0, k_step=0.1, base_bins = base_bins, save_image=False)
+            bandedness_scores, _ = compute_band_scores(activity_maps_self, band_patterns)
+            bandedness_scores = torch.tensor(bandedness_scores)
+            band_cells_idx = torch.where(bandedness_scores > 0.5)[0]
+            num_band_cells = len(band_cells_idx)
 
-        # Inference
-        print('Inference...')
-        with torch.no_grad():
-            pred_place_output, h_out = model.predict(inputs)
-        loss, error = model.loss(inputs, pred_place_output, self_pos)
-        num_neurons = h_out.shape[2]
+            # Classify grid cells
+            print('Grid cell classification...')
+            coord_range = ((xs_self.min(), xs_self.max()), (ys_self.min(), ys_self.max()))
+            mask_min = [0.2] * 10  # Make mask parameters for the circle mask, which returns 1, if 
+            mask_max = np.linspace(0.4, 1.0, num=10)
+            mask_parameters = list(zip(mask_min, mask_max))
+            scorer = GridScorer(base_bins, coord_range, mask_parameters)
+            results = [scorer.get_scores(am) for am in activity_maps_self]
+            score_60 = np.array([r[0] for r in results])
+            gridness_scores = torch.tensor(score_60)
+            grid_cells_idx = torch.where(gridness_scores > 0.8)[0]
+            num_grid_cells = len(grid_cells_idx)
 
-        # Compute bin indices -> based on own position
-        print('Calculating activity maps...')
-        x_bin_self, y_bin_self, num_bins_x_self, num_bins_y_self = compute_bin_indices(self_pos, base_bins=base_bins)
-        xs_self = self_pos[:, :, 0]
-        ys_self = self_pos[:, :, 1]
+            # Classify border cells
+            print('Border cell classification...')
+            box_width = options.box_width
+            border_scores, cm_vals, dm_vals = [], [], []
+            for am in activity_maps_self:
+                bs, cm, dm = scorer.border_score(am, base_bins, box_width)
+                border_scores.append(bs)
+                cm_vals.append(cm)
+                dm_vals.append(dm)
+            border_scores = torch.tensor(np.array(border_scores))
+            border_cells_idx = torch.where(border_scores >0.7)[0]
+            num_border_cells = len(border_cells_idx)
 
-        # Compute bin indices -> based on other agent's position
-        x_bin_other, y_bin_other, num_bins_x_other, num_bins_y_other = compute_bin_indices(other_pos, base_bins=base_bins)
-    
-        # compute activity maps for all neurons
-        activity_maps_self = [compute_activity_map(options, n, h_out, x_bin_self, y_bin_self, num_bins_x_self, num_bins_y_self, data_set_size=batch_size_test) for n in range(num_neurons)]
-        activity_maps_other = [compute_activity_map(options, n, h_out, x_bin_other, y_bin_other, num_bins_x_other, num_bins_y_other, data_set_size=batch_size_test) for n in range(num_neurons)]
-        
-        # Classify the band cells
-        print('Band cell classification...')
-        band_patterns = generate_sinusoidal_band_patterns(k_low=-2.0, k_high=2.0, k_step=0.1, base_bins = base_bins, save_image=False)
-        bandedness_scores, _ = compute_band_scores(activity_maps_self, band_patterns)
-        bandedness_scores = torch.tensor(bandedness_scores)
-        band_cells_idx = torch.where(bandedness_scores > 0.5)[0]
-        num_band_cells = len(band_cells_idx)
+            # Compute (social) place cell scores
+            print('Place cell and social place cell classification...')
+            placeness_self, _, _ = compute_place_cell_scores(activity_maps_self, sigma_min=1.0, sigma_max=5.0)
+            placeness_social, _, _ = compute_place_cell_scores(activity_maps_other, sigma_min=1.0, sigma_max=5.0)
+            place_cells_idx = torch.where(placeness_self >0.3)[0]
+            num_place_cells = len(place_cells_idx)
+            social_place_cells_idx = torch.where(placeness_social >0.3)[0]
+            num_social_place_cells = len(social_place_cells_idx)
 
-        # Classify grid cells
-        print('Grid cell classification...')
-        coord_range = ((xs_self.min(), xs_self.max()), (ys_self.min(), ys_self.max()))
-        mask_min = [0.2] * 10  # Make mask parameters for the circle mask, which returns 1, if 
-        mask_max = np.linspace(0.4, 1.0, num=10)
-        mask_parameters = list(zip(mask_min, mask_max))
-        scorer = GridScorer(base_bins, coord_range, mask_parameters)
-        results = [scorer.get_scores(am) for am in activity_maps_self]
-        score_60 = np.array([r[0] for r in results])
-        gridness_scores = torch.tensor(score_60)
-        grid_cells_idx = torch.where(gridness_scores > 0.8)[0]
-        num_grid_cells = len(grid_cells_idx)
+            # store all results for this seed
+            results_dicts_one_type[s] = {
+                "error": float(error),
+                "num_band_cells": int(num_band_cells),
+                "num_grid_cells": int(num_grid_cells),
+                "num_border_cells": int(num_border_cells),
+                "num_place_cells": int(num_place_cells),
+                "num_social_place_cells": int(num_social_place_cells)
+            }
+            # Free memory
+            del model
+            del h_out
+            del activity_maps_self
+            del activity_maps_other
+            del pred_place_output
+            print(f'Model at step {m}, seed {s} done.')
 
-        # Classify border cells
-        print('Border cell classification...')
-        box_width = options.box_width
-        border_scores, cm_vals, dm_vals = [], [], []
-        for am in activity_maps_self:
-            bs, cm, dm = scorer.border_score(am, base_bins, box_width)
-            border_scores.append(bs)
-            cm_vals.append(cm)
-            dm_vals.append(dm)
-        border_scores = torch.tensor(np.array(border_scores))
-        border_cells_idx = torch.where(border_scores >0.7)[0]
-        num_border_cells = len(border_cells_idx)
+        # For each model type, calculate average and range for each value
+        results_dicts[task_types[m]] = {}
+        for c in columns: #iterate over variables (error, number of cells)
+            values = [results_dicts_one_type[s][c] for s in results_dicts_one_type]
+            results_dicts[task_types[m]][f"{c}_avg"] = float(np.mean(values))
+            results_dicts[task_types[m]][f"{c}_min"] = float(np.min(values))
+            results_dicts[task_types[m]][f"{c}_max"] = float(np.max(values))
+            results_dicts[task_types[m]][f"{c}_std"] = float(np.std(values))
 
-        # Compute (social) place cell scores
-        print('Place cell and social place cell classification...')
-        placeness_self, _, _ = compute_place_cell_scores(activity_maps_self, sigma_min=1.0, sigma_max=5.0)
-        placeness_social, _, _ = compute_place_cell_scores(activity_maps_other, sigma_min=1.0, sigma_max=5.0)
-        place_cells_idx = torch.where(placeness_self >0.3)[0]
-        num_place_cells = len(place_cells_idx)
-        social_place_cells_idx = torch.where(placeness_social >0.3)[0]
-        num_social_place_cells = len(social_place_cells_idx)
-
-        # store all results
-        results_dicts[task_types[m]] = {
-            "loss": float(loss),
-            "error": float(error),
-            "num_band_cells": int(num_band_cells),
-            "num_grid_cells": int(num_grid_cells),
-            "num_border_cells": int(num_border_cells),
-            "num_place_cells": int(num_place_cells),
-            "num_social_place_cells": int(num_social_place_cells)
-        }
-        # Free memory
-        del model
-        del h_out
-        del activity_maps_self
-        del activity_maps_other
-        del pred_place_output
-        print(f'Model at step {m} done.')
 
     print('Making json for table...')
     if save_folder:
-        path = save_folder + 'table2.json'
+        path = save_folder + 'table1.json'
     with open(path, 'w') as f:
         json.dump(results_dicts, f)
+    options.task = "allow-follow"
 
 
 def make_remapping_rm(options, model, place_cells, landmarks_old, landmarks_new, pc_threshold=0.3, social_place_cells=False, save_folder=None, place_cell_results=None):
@@ -711,7 +724,7 @@ def make_remapping_rm(options, model, place_cells, landmarks_old, landmarks_new,
     # Get cells that are place cells in any of the environments
     if place_cell_results is None:
         place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks_old, pc_threshold, social_place_cells = social_place_cells)
-    all_place_cell_idx, place_cell_top_tens, cell_types_idx_dict, _, _, _ = place_cell_results
+    all_place_cell_idx, place_cell_top_tens, cell_types_idx_dict, _, _, _, _ = place_cell_results
     total_num_place_cells = len(all_place_cell_idx)
     if social_place_cells:
         print(f'{total_num_place_cells} social place cells found.')
@@ -871,7 +884,7 @@ def make_remapping_rm(options, model, place_cells, landmarks_old, landmarks_new,
 
 def gradual_remapping_plots(options, model, place_cells, landmarks_old, transformation_type, pc_threshold=0.3, save_folder=None, base_bins = 20, place_cell_results=None):
     '''
-    (Appendix: Figure 8)
+    (Appendix: Figure 9)
     Plots remapping in rate maps after landmark geometry changes gradually, after linear transformations are applied.
     Also makes plot with decoding error. Can be done for scaling and rotation.
 
@@ -908,7 +921,7 @@ def gradual_remapping_plots(options, model, place_cells, landmarks_old, transfor
     # Get five place cells to plot (just for first environment)
     if place_cell_results is None:
         place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks_env, pc_threshold, social_place_cells = True)
-    all_place_cell_idx, place_cell_top_tens, _, placeness, _, _ = place_cell_results
+    all_place_cell_idx, place_cell_top_tens, _, placeness, _, _, _ = place_cell_results
     total_num_place_cells = len(all_place_cell_idx)
     print(f'{total_num_place_cells} social place cells found.')
     
@@ -969,12 +982,12 @@ def gradual_remapping_plots(options, model, place_cells, landmarks_old, transfor
 
         # Classify place cells
         placeness, _, _ = compute_place_cell_scores(activity_maps_self, sigma_min=1.0, sigma_max=5.0)
-        place_cells_idx = torch.where(placeness >0.5)[0]
+        place_cells_idx = torch.where(placeness >0.3)[0]
         num_place_cells = len(place_cells_idx)
 
         # Classify social place cells
         placeness_social, _, _ = compute_place_cell_scores(activity_maps_other, sigma_min=1.0, sigma_max=5.0)
-        place_cells_idx_social = torch.where(placeness_social >0.5)[0]
+        place_cells_idx_social = torch.where(placeness_social >0.3)[0]
         num_social_place_cells = len(place_cells_idx_social)
     
         # Save everything in dict
@@ -1092,7 +1105,7 @@ def transf_types_remapping_plots(options, model, place_cells, landmarks_old, pc_
     # Get five place cells to plot (just for first environment)
     if place_cell_results is None:
         place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks_env, pc_threshold, social_place_cells = True)
-    all_place_cell_idx, place_cell_top_tens, _, placeness, _, _ = place_cell_results
+    all_place_cell_idx, place_cell_top_tens, _, placeness, _, _, _ = place_cell_results
     total_num_place_cells = len(all_place_cell_idx)
     print(f'{total_num_place_cells} social place cells found.')
     
@@ -1155,12 +1168,12 @@ def transf_types_remapping_plots(options, model, place_cells, landmarks_old, pc_
 
         # Classify place cells
         placeness, _, _ = compute_place_cell_scores(activity_maps_self, sigma_min=1.0, sigma_max=5.0)
-        place_cells_idx = torch.where(placeness >0.5)[0]
+        place_cells_idx = torch.where(placeness >0.3)[0]
         num_place_cells = len(place_cells_idx)
 
         # Classify social place cells
         placeness_social, _, _ = compute_place_cell_scores(activity_maps_other, sigma_min=1.0, sigma_max=5.0)
-        place_cells_idx_social = torch.where(placeness_social >0.5)[0]
+        place_cells_idx_social = torch.where(placeness_social >0.3)[0]
         num_social_place_cells = len(place_cells_idx_social)
     
         # Save everything in dict
@@ -1260,7 +1273,7 @@ def ablation_hidden_cells_plot(options, model, place_cells, landmarks, pc_thresh
     landmarks_env = landmarks[env_id, :, :].unsqueeze(0) # we only need the active place cells within this environment
     if place_cell_results is None:
         place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks, pc_threshold, social_place_cells = social_place_cells)
-    _, _, _, placeness, _, _ = place_cell_results
+    _, _, _, placeness, _, _, _ = place_cell_results
     highest = placeness.argsort(descending=True) # tensor of IDs
     random_h = torch.randperm(placeness.size(0), device=placeness.device) # shuffle IDs
 
@@ -1368,7 +1381,7 @@ def make_generalization_plots(options, model, place_cells, landmarks, save_folde
 
 def rotation_plots(options, model, place_cells, landmarks_old, pc_threshold=0.3, save_folder=None, base_bins = 20, place_cell_results=None):
     '''
-    (Figure 5)
+    (Figure 6)
     Plots rate-map changes of social place cells for joint and single-landmark rotations. 
     Single-landmark rotations are only done for 90°.
 
@@ -1398,7 +1411,7 @@ def rotation_plots(options, model, place_cells, landmarks_old, pc_threshold=0.3,
     # Get five place cells to plot (just for first environment)
     if place_cell_results is None:
         place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks_env, pc_threshold, social_place_cells = True)
-    all_place_cell_idx, place_cell_top_tens, cell_types_idx_dict, placeness, _, _ = place_cell_results
+    all_place_cell_idx, place_cell_top_tens, _, _, _, _, _ = place_cell_results
     total_num_place_cells = len(all_place_cell_idx)
     print(f'{total_num_place_cells} social place cells found.')
     
@@ -1579,3 +1592,98 @@ def plot_remapping_heatmaps(center_dist_matrix, correlation_matrix, x_axis_name=
         fig.savefig(save_path, bbox_inches="tight")
     plt.show()
     return fig
+
+
+def make_table_pc_counts_across_envs(options, task_types, save_folder, seed=0, pc_threshold=0.3, base_bins = 20):
+    '''
+    In the rest of the paper, we count (social) place cells as units that were classified as place cells in any of the ten environments.
+    Here, we print the counts per environment, as a comparison.
+    
+    Args:
+        options: options configuration defined in file.
+        model: Trained RNN model.
+        place_cells: place cells of the output layer.
+        landmarks_all (tensor): all landmarks coordinates from training.
+        base_bins (int): Number of bins used per side of activity maps (total: base_bins x base_bins).
+        place_cell_results (tuple or None): Cached (social) place-cell classification results.
+
+    Returns:
+        None
+    '''
+    options.sequence_length = 5
+    results = {}
+
+    # Loop over task types
+    for m in range(len(task_types)):
+        # get model
+        place_cell_centers = torch.load(f'models/place_cells/dual-agent-10-envs-{task_types[m]}-seed{seed}-pc-centers.pth', map_location=torch.device('cpu'))
+        place_cells = PlaceCells(options, centers=place_cell_centers)
+        landmarks = torch.load(f'models/landmarks/dual-agent-10-envs-{task_types[m]}-seed{seed}-landmarks.pth', map_location=torch.device('cpu'), weights_only=False)
+        
+        options.task = task_types[m]
+        model = RNN(options, place_cells)
+        model.load_state_dict(torch.load(f'models/dual-agent-10-envs-{task_types[m]}-seed{seed}.pth', map_location=torch.device('cpu'), weights_only=True))
+        print(f"Loading {m+1}. model: {task_types[m]}")
+
+        # Get place cell counts per env
+        place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks, pc_threshold, social_place_cells = False)
+        _, _, _, _, _, _, place_cells_per_env = place_cell_results
+        social_place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks, pc_threshold, social_place_cells = True)
+        _, _, _, _, _, _, social_place_cells_per_env = social_place_cell_results
+
+        # Also print counts per environment
+        for env, pc_ids in place_cells_per_env.items():
+            print(f"For {task_types[m]}, environment {env}, we found {len(pc_ids)} place cells.")
+        counts = [len(pc_ids) for pc_ids in place_cells_per_env.values()]
+        print(f"On average, an environment has {np.mean(counts)} place cells, range: {np.min(counts)}-{np.max(counts)}.")
+
+        for env, pc_ids in social_place_cells_per_env.items():
+            print(f"For {task_types[m]}, environment {env}, we found {len(pc_ids)} social place cells.")
+        counts_social = [len(pc_ids) for pc_ids in social_place_cells_per_env.values()]
+        print(f"On average, an environment has {np.mean(counts_social)} social place cells, range: {np.min(counts_social)}-{np.max(counts_social)}.")
+
+        # add to result array
+        results[task_types[m]] = {}
+        results[task_types[m]][f"N_PC_avg"] = float(np.mean(counts))
+        results[task_types[m]][f"N_SPC_avg"] = float(np.mean(counts_social))
+        results[task_types[m]][f"N_PC_max"] = float(np.max(counts))
+        results[task_types[m]][f"N_PC_min"] = float(np.min(counts))
+        results[task_types[m]][f"N_SPC_max"] = float(np.max(counts_social))
+        results[task_types[m]][f"N_SPC_min"] = float(np.min(counts_social))
+
+        # If allo-follow, also use shuffled rate_maps as baseline
+        # We repeat the steps above but with shuffle=True
+        if task_types[m]=='allo-follow':
+            # Get place cell counts per env
+            place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks, pc_threshold, social_place_cells = False, shuffle=True)
+            _, _, _, _, _, _, place_cells_per_env = place_cell_results
+            social_place_cell_results = get_place_cell_idx(options, model, place_cells, landmarks, pc_threshold, social_place_cells = True, shuffle=True)
+            _, _, _, _, _, _, social_place_cells_per_env = social_place_cell_results
+    
+            # Also print counts per environment
+            for env, pc_ids in place_cells_per_env.items():
+                print(f"For the shuffled rate maps, environment, {env}, we found {len(pc_ids)} place cells.")
+            counts = [len(pc_ids) for pc_ids in place_cells_per_env.values()]
+            print(f"On average, an environment has {np.mean(counts)} place cells, range: {np.min(counts)}-{np.max(counts)}.")
+    
+            for env, pc_ids in social_place_cells_per_env.items():
+                print(f"For the shuffled rate maps, environment {env}, we found {len(pc_ids)} social place cells.")
+            counts_social = [len(pc_ids) for pc_ids in social_place_cells_per_env.values()]
+            print(f"On average, an environment has {np.mean(counts_social)} social place cells, range: {np.min(counts_social)}-{np.max(counts_social)}.")
+    
+            # add to result array
+            results['shuffled-baseline'] = {}
+            results['shuffled-baseline'][f"N_PC_avg"] = float(np.mean(counts))
+            results['shuffled-baseline'][f"N_SPC_avg"] = float(np.mean(counts_social))
+            results['shuffled-baseline'][f"N_PC_max"] = float(np.max(counts))
+            results['shuffled-baseline'][f"N_PC_min"] = float(np.min(counts))
+            results['shuffled-baseline'][f"N_SPC_max"] = float(np.max(counts_social))
+            results['shuffled-baseline'][f"N_SPC_min"] = float(np.min(counts_social))
+
+
+    print('Making json for table...')
+    if save_folder:
+        path = save_folder + 'table4.json'
+    with open(path, 'w') as f:
+        json.dump(results, f)
+    options.task = 'allo-follow'

@@ -37,7 +37,7 @@ class TrajectoryGenerator(object):
         if landmarks is None:
             self.landmarks = torch.zeros([self.num_envs, 3, 2], device=self.device)  # default to empty tensor of landmarks
         else:
-            self.landmarks = landmarks
+            self.landmarks = landmarks.to(self.device)
             
 
     def avoid_outer_wall(self, position, hd, box_width, box_height):
@@ -198,7 +198,7 @@ class TrajectoryGenerator(object):
             v[is_near_wall] *= 0.25
 
             # Turn angles         
-            if other_agent or self.options.model_type == "single_agent" or self.options.model_type == "before_dual_agent":
+            if other_agent or self.options.task == 'allo-ignore' or self.options.model_type == "single_agent" or self.options.model_type == "before_dual_agent":
                 turn_angle_other = torch.zeros(batch_size, device=self.device)
             elif self.options.task == 'allo-avoid':
                 turn_angle_other = self.steering_other_agent(avoid=True, self_position=position[:,t], other_position=other_positions[:, t], hd=head_dir[:, t])
@@ -278,8 +278,8 @@ class TrajectoryGenerator(object):
         # Make landmarks-batches tensor
         landmarks = self.landmarks
         batch_per_env = batch_size // self.num_envs
-        envs = torch.arange(self.num_envs) # [0,...,9]
-        env_idx = torch.repeat_interleave(envs, batch_per_env) # assigns batches to envs -> shape [batch_size]
+        envs = torch.arange(self.num_envs).to(self.device) # [0,...,9]
+        env_idx = torch.repeat_interleave(envs, batch_per_env).to(self.device) # assigns batches to envs -> shape [batch_size]
         landmarks_batches = landmarks[env_idx] # shape [batch_size, 3, 2], content: landmark coordinates repeated
         # expand to [seq_len, batch_size, 3, 2]
         landmarks_t_batches = landmarks_batches.unsqueeze(0).expand(seq_len, -1, -1, -1) # -1 means not changing the size of that dimension
