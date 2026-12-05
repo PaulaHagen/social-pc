@@ -1,4 +1,5 @@
 import torch
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib import cm
 from matplotlib.lines import Line2D
@@ -11,6 +12,15 @@ from src.RNN import RNN
 from src.own_scores import *
 from src.linear_transformations import *
 from src.module_redman.scores import *
+
+# Fix fonts, so they match latex
+mpl.rcParams.update({
+    'pdf.fonttype': 42,
+    'ps.fonttype': 42,
+    'font.family': 'serif',
+    'font.serif': ['Computer Modern Roman'],
+    'mathtext.fontset': 'cm',
+})
 
 ########################
 ### HELPER FUNCTIONS ###

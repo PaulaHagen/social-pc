@@ -482,7 +482,7 @@ def map_correlation(map1, map2):
 
 def compute_remapping_matrices(activity_maps_1, activity_maps_2, social_place_cell_idx_set):
     """
-    Calculates center-distance, Pearson-correlation, and Jaccard matrices for
+    Calculates center-distance and Pearson-correlation for
     two different collections of activity-map matrices.
     Both input matrices have an activity map for each of the 10 envs and each social place cell.
     But they are e.g. made using different test data -> The activity maps of the same env can be slightly different in activity_maps_1 vs. activity_maps_2.
@@ -495,7 +495,6 @@ def compute_remapping_matrices(activity_maps_1, activity_maps_2, social_place_ce
     Returns:
         center_dist_matrix: [n_env, n_env], distances in bins (lower is more similar)
         correlation_matrix: [n_env, n_env], mean Pearson correlations in [-1, 1]
-        jaccard_matrix:     [n_env, n_env], mean fuzzy Jaccard similarities in [0, 1]
     """
     if len(activity_maps_1) != len(activity_maps_2):
         raise ValueError("Both datasets must contain the same number of environments")
@@ -530,11 +529,10 @@ def compute_remapping_matrices(activity_maps_1, activity_maps_2, social_place_ce
     # For each environment pair, calculate metrics across selected cells.
     for i in range(n_env):
         for j in range(n_env):
-            dists, correlations, jaccards = [], [], []
+            dists, correlations = [], []
             for n in neuron_ids:
                 dists.append(field_center_distance(centers_all_1[i][n], centers_all_2[j][n]))
                 correlations.append(map_correlation(norm_maps_all_1[i][n], norm_maps_all_2[j][n]))
-                jaccards.append(map_jaccard(norm_maps_all_1[i][n], norm_maps_all_2[j][n]))
 
             # Save average metrics across selected social place cells.
             center_dist_matrix[i, j] = np.nanmean(dists) if dists else np.nan
